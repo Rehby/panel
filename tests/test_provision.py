@@ -161,6 +161,24 @@ class ProvisionTest(unittest.TestCase):
         query=parse_qs(urlsplit(engine.profile(s,u)).query)
         self.assertEqual(query['resolvers'],['192.0.2.10:23456'])
         self.assertEqual(query['domains'],['t.invalid'])
+    def test_masterdns_recursive_resolver_list_in_profile_and_subscription(self):
+        s=self.service('masterdns',host='vpn.example.com',
+                       resolver_list="192.0.2.10\\\n\u200e10.10.22.3, 192.0.2.10\r\n2001:0db8::1")
+        u=self.access(s)
+        self.assertEqual(s['resolver_list'],'192.0.2.10\n10.10.22.3\n2001:db8::1')
+        with patch('provision.socket.getaddrinfo') as lookup:
+            link=engine.profile(s,u)
+            self.assertEqual(subscriptions.link(s,u),link)
+            lookup.assert_not_called()
+        query=parse_qs(urlsplit(link).query)
+        self.assertEqual(query['resolvers'],['192.0.2.10:53,10.10.22.3:53,[2001:db8::1]:53'])
+        self.assertEqual(query['domains'],['dns.example.com'])
+        self.assertEqual(engine.bundle(s,[u]),engine.bundle(dict(s,resolver_list=''),[u]))
+        for invalid in ('resolver.example.com','192.0.2.10:53','fe80::1%eth0'):
+            with self.subTest(resolver=invalid), self.assertRaisesRegex(ValueError,'Некорректный IP-адрес'):
+                self.service('masterdns',resolver_list=invalid)
+        with self.assertRaisesRegex(ValueError,'делегированный DNS-домен'):
+            self.service('masterdns',dns_domain='',resolver_list='192.0.2.10')
     def test_openflux_secret_and_context_match_server(self):
         s=self.service('openflux');u=self.access(s)
         s['image']='yptun/openflux:edcf77a1848a'

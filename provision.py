@@ -73,6 +73,9 @@ def prepare(s):
             except ValueError as e:raise ValueError('Укажите IP-адрес прямого резолвера MasterDNS') from e
             resolver_ip=str(address)
         s['resolver_ip']=resolver_ip
+        s['resolver_list']=masterdns_resolver_list(s.get('resolver_list'))
+        if s['resolver_list'] and domain=='t.invalid':
+            raise ValueError('Укажите делегированный DNS-домен для списка резолверов MasterDNS')
         s.setdefault('engine_key',secrets.token_hex(16));s['encryption_method']=5
     if p=='openflux':
         s['room_url']=str(s.get('room_url','')).strip();url=urlsplit(s['room_url'])
@@ -262,6 +265,29 @@ def openflux_context(s):
     # OpenFlux defaults to this context when the Cups carrier supplies no explicit context.
     return 'http://#' if s['flux_transport']=='cupsonline' else s['room_url']
 
+def masterdns_resolver_list(value):
+    if value is None:
+        return ''
+    if not isinstance(value,str):
+        raise ValueError('Укажите список IP-адресов резолверов MasterDNS')
+    addresses={}
+    for token in re.split(r'[\s,\\]+',value.translate({0x200e:None,0xfeff:None})):
+        if not token:
+            continue
+        try:
+            address=ipaddress.ip_address(token)
+            if getattr(address,'scope_id',None):
+                raise ValueError('Scoped IPv6 address')
+        except ValueError as e:
+            raise ValueError(f'Некорректный IP-адрес резолвера MasterDNS: {token}') from e
+        addresses[str(address)]=None
+    return '\n'.join(addresses)
+
+def masterdns_endpoint(address,port):
+    if ':' in address:
+        address=f'[{address}]'
+    return f'{address}:{port}'
+
 def masterdns_resolver(s):
     if s.get('resolver_ip'):return s['resolver_ip']
     host=s['host']
@@ -277,10 +303,12 @@ def masterdns_resolver(s):
 def profile(s,u):
     p=s['protocol']
     if p=='masterdns':
-        resolver=masterdns_resolver(s)
-        if ':' in resolver:resolver='['+resolver+']'
-        endpoint=f'{resolver}:{s["port"]}'
-        return 'masterdns://v1?'+urlencode(dict(domains=s['dns_domain'],key=s['engine_key'],enc=5,resolvers=endpoint))+'#'+quote(u['name'])
+        addresses=s.get('resolver_list','').splitlines()
+        if addresses:
+            resolvers=','.join(masterdns_endpoint(address,53) for address in addresses)
+        else:
+            resolvers=masterdns_endpoint(masterdns_resolver(s),s['port'])
+        return 'masterdns://v1?'+urlencode(dict(domains=s['dns_domain'],key=s['engine_key'],enc=5,resolvers=resolvers))+'#'+quote(u['name'])
     host=s['host']
     if ':' in host:host='['+host+']'
     addr=host+':'+str(s['port'])

@@ -213,6 +213,104 @@ function simplifyNative(id){
  const json=root.querySelector('details:not(.minimal-advanced)');if(json&&transport!=='xdrive'&&!extra.contains(json))extra.append(json);
 }
 const rtcTransportNames={datachannel:'DataChannel',vp8channel:'VP8Channel',seichannel:'SEIChannel',videochannel:'VideoChannel'};
+const masterdnsResolverPreset=`212.188.4.10
+195.34.32.116
+213.87.0.1
+213.87.1.1
+213.87.142.95
+213.87.142.85
+213.87.142.94
+213.87.142.84
+213.87.74.21
+213.87.74.5
+213.87.211.20
+213.87.210.20
+10.10.22.3
+194.67.2.114
+194.67.1.154
+85.249.22.248
+85.249.22.249
+85.249.22.251
+85.249.22.250
+176.59.62.125
+176.59.62.126
+176.59.31.182
+176.59.31.183
+176.59.223.159
+176.59.95.243
+176.59.63.148
+176.59.63.204
+176.59.127.156
+80.245.112.23
+195.208.4.1
+194.147.49.16
+84.201.166.221
+84.201.166.139
+84.201.166.50
+84.201.166.116
+83.169.217.22
+10.112.248.238
+10.112.250.2
+10.112.248.226
+10.148.25.144
+10.205.171.77
+10.205.171.69
+10.93.233.220
+10.93.233.252
+77.88.8.8
+77.88.8.1
+77.88.8.2
+77.88.8.3
+77.88.8.7
+77.88.8.88
+94.25.113.230
+95.167.150.28
+91.240.86.14
+85.95.168.122
+185.22.235.137
+195.166.180.239
+188.0.190.35
+217.18.135.118
+95.167.75.62
+95.167.26.10
+46.254.19.23
+46.243.233.247
+81.200.149.54
+81.200.149.162
+79.174.92.201
+84.53.201.202
+78.36.1.171
+95.167.4.129
+95.167.26.90
+95.167.70.28
+95.167.74.6
+95.167.185.66
+95.167.250.130
+95.167.250.131
+188.0.191.105
+188.128.87.27
+51.250.0.3
+51.250.16.98
+51.250.40.161
+84.201.133.197
+85.237.61.93
+79.174.94.130
+185.68.103.249
+185.68.103.250
+81.88.213.95
+89.109.237.52
+83.239.224.182
+5.61.8.20
+31.131.251.183
+37.44.44.93
+81.200.18.142
+81.200.18.145
+94.25.35.86
+94.25.50.78
+94.25.35.237
+94.25.50.66
+95.139.64.175
+95.163.232.240`;
 function rtcTransports(provider){return {mtslink:['vp8channel'],salutejazz:['datachannel'],vkcalls:['vp8channel','seichannel','videochannel'],jitsi:['datachannel','vp8channel','seichannel','videochannel'],telemost:['vp8channel','datachannel','seichannel','videochannel']}[provider]||['datachannel'];}
 function minimalCustomFields(id,s){
  const root=$('#protocol-fields');
@@ -220,12 +318,29 @@ function minimalCustomFields(id,s){
  const preset=(state.image_catalog||[]).find(i=>i.protocols.includes(id));
  let controls='';
  if(id==='olcrtc'){const provider=s.provider||'jitsi',transports=rtcTransports(provider),transport=transports.includes(s.rtc_transport)?s.rtc_transport:transports[0];controls=select('provider','Сервис звонков',[['jitsi','Jitsi'],['mtslink','МТС Линк'],['vkcalls','VK Звонки'],['salutejazz','Салют Jazz'],['telemost','Телемост']],provider)+field('room','Комната / ссылка звонка',s.room||'','required')+select('rtc_transport','Транспорт',transports.map(t=>[t,rtcTransportNames[t]]),transport);}
- if(id==='masterdns')controls=`<div class="grid">${field('dns_domain','Домен DNS-туннеля',s.dns_domain||'','placeholder="Автоматически"')}<p class="tip full">UDP-резолвер в профиле имеет формат IP:порт. Панель определяет IP по внешнему адресу службы. Если домен туннеля не задан, панель берёт доменное имя службы или подставляет служебное DNS-имя при адресе по IP.</p><details class="minimal-advanced full"><summary>Настройки резолвера</summary><div class="grid">${field('resolver_ip','IP прямого резолвера вручную',s.resolver_ip||'')}</div></details></div>`;
+ if(id==='masterdns')controls=`
+  ${field('dns_domain','Домен DNS-туннеля',s.dns_domain||'','placeholder="Автоматически"')}
+  <details class="minimal-advanced full" ${s.resolver_list?'open':''}>
+   <summary>Настройки резолверов</summary>
+   <div class="grid">
+    <label class="full">Список DNS-резолверов
+     <textarea name="resolver_list" rows="6" spellcheck="false">${esc(s.resolver_list||'')}</textarea>
+     <small>Один IP на строку. Список используется клиентом по UDP 53 и требует делегированного домена. Пустое поле включает прямой резолвер.</small>
+    </label>
+    <div class="full"><button type="button" class="secondary" id="masterdns-resolver-preset">Подставить готовый список</button></div>
+    ${field('resolver_ip','IP прямого резолвера',s.resolver_ip||'','placeholder="По адресу службы"')}
+   </div>
+  </details>`;
  if(id==='openflux')controls=select('flux_transport','Площадка',[['cupsonline','cups.online · автоматически'],['yandex','Яндекс Документы'],['vyandex','Яндекс · видео'],['mailru','Mail.ru'],['telemost','Телемост']],s.flux_transport||'cupsonline')+field('room_url','Ссылка комнаты / документа',s.room_url||'','','url')+'<p class="tip full" id="flux-room-help"></p>';
  if(id==='warp')controls='<div class="tip full">Внешний доступ VLESS + Reality, выход через WARP. Ключи и приватный SOCKS-прокси настраиваются автоматически.</div>';
  if(id==='vkturn')controls='<div class="tip full">WireGuard-backend и ключи будут созданы автоматически. VK-ссылку укажите при выдаче подключения пользователю.</div>';
  if(id==='trusttunnel')controls=`<input type="hidden" name="security" value="tls"><input type="hidden" name="certificate_id" value="${esc(s.certificate_id||'')}"><input type="hidden" name="sni" value="${esc(s.sni||s.host||'')}"><div class="tip full">По умолчанию используется сертификат панели. При необходимости можно выпустить другой или загрузить PEM.</div><div class="grid full">${select('certificate_mode','Сертификат',[['domain','Домен · Let’s Encrypt'],['ip','IP · самоподписанный']],s.certificate_mode||'domain')}${field('certificate_host','Домен или IP для сертификата',s.certificate_host||s.host||'')}<div class="full"><button type="button" data-action="generate-cert">Выпустить сертификат</button><small id="certificate-status">${s.certificate_id?'Сертификат уже привязан':'Сертификат панели используется автоматически'}</small></div></div><details class="minimal-advanced full"><summary>Свой сертификат PEM</summary><div class="grid"><label>Сертификат<textarea name="certificate">${esc(s.certificate||'')}</textarea></label><label>Приватный ключ<textarea name="private_key">${esc(s.private_key||'')}</textarea></label></div></details>`;
  root.innerHTML=`<input type="hidden" name="simple_engine" value="true"><div class="grid">${controls}<div class="tip full">Конфигурация сервера и клиентские профили создаются панелью.${['olcrtc','masterdns','snolc','openflux'].includes(id)?' Одна персональная выдача на службу.':''}</div><details class="minimal-advanced full"><summary>Образ движка</summary><p class="mono">${esc(preset?.reference||'')}</p><p>Образ скачивается при запуске. Для локальных образов сначала выполните сборку в разделе «Образы».</p></details></div>`;
+ if(id==='masterdns')root.querySelector('#masterdns-resolver-preset').onclick=()=>{
+  const list=root.querySelector('[name="resolver_list"]');
+  list.value=masterdnsResolverPreset;
+  list.focus();
+ };
  if(id==='olcrtc')root.querySelector('[name="provider"]').onchange=()=>{
   Object.assign(s,Object.fromEntries(new FormData($('#service-form'))));
   const allowed=rtcTransports(s.provider);if(!allowed.includes(s.rtc_transport))s.rtc_transport=allowed[0];
