@@ -83,6 +83,29 @@ class WDTTTest(unittest.TestCase):
  def test_new_service_requires_call(self):
   with self.assertRaisesRegex(ValueError,'VK-ссылку'):server.mutate('/api/services',dict(protocol='wdtt',host='vpn.example.com',port=56000,name='TURN'))
 
+ def test_teams_create_edit_and_switch_provider(self):
+  s=server.mutate('/api/services',dict(protocol='wdtt',host='vpn.example.com',port=56000,name='TURN',call_provider='vkteams'))
+  service_path='/api/services/'+s['id']+'/edit'
+  database=dict(passwords={},devices={})
+  with patch.object(wdtt,'request',side_effect=lambda service,path='',data=None:wdtt.offline_change(database,path,data)):
+   u=server.mutate('/api/users',dict(service_id=s['id'],name='Teams'))
+   server.mutate('/api/users/'+u['id']+'/edit',dict(name='Renamed'))
+   self.assertEqual(database['passwords'][u['password']]['vk_hash'],'')
+   self.assertEqual(parse_qs(urlsplit(wdtt.link(s,u)).query,keep_blank_values=True)['hashes'],[''])
+   self.assertEqual(wdtt.subscription(s,u)['profiles'][0]['hashes'],'')
+   encoded=parse_qs(urlsplit(subscriptions.link(s,u)).query)['d'][0]
+   decoded=json.loads(base64.urlsafe_b64decode(encoded+'='*(-len(encoded)%4)))
+   self.assertEqual(decoded['vkturn']['vk_link'],'')
+   self.assertEqual(decoded['vkturn']['wdtt_plus']['auth_mode'],'teams')
+   with self.assertRaisesRegex(ValueError,'VK-ссылку'):
+    server.mutate(service_path,dict(call_provider='vkcalls'))
+   server.mutate(service_path,dict(call_provider='vkcalls',vk_hash='call_hash'))
+   self.assertEqual(server.get(u['id'],'user')['vk_hash'],'call_hash')
+   self.assertEqual(database['passwords'][u['password']]['vk_hash'],'call_hash')
+   server.mutate(service_path,dict(call_provider='vkteams'))
+   self.assertEqual(server.get(u['id'],'user')['vk_hash'],'')
+   self.assertEqual(database['passwords'][u['password']]['vk_hash'],'')
+   self.assertEqual(server.get(u['id'],'user')['password'],u['password'])
 
 class WDTTOfflineTest(unittest.TestCase):
  def setUp(self):

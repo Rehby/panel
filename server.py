@@ -111,7 +111,12 @@ def running(s,strict=False):
         if strict:raise ValueError('Не удалось проверить состояние контейнера')
         return False
 
-def sync(s):
+def sync(s,*,access_only=False):
+    if access_only and s.get('provisioned') and s['protocol']=='masterdns':
+        # Subscriber changes do not affect the shared server configuration.
+        # Keep the existing shutdown path when the last active subscriber is removed.
+        if s.get('desired')!='running' or any(u['enabled'] and not u.get('quota_blocked') for u in members(s['id'])):
+            return
     write_bundle(s)
     if s['protocol']=='webproxy' and s.get('desired')!='running' and os.environ.get('YPTUN_HTTPS_HELPER')=='1':
         certificate_helper(dict(action='webproxy-route',id=s['id'],remove=True))
@@ -445,7 +450,8 @@ def mutate(path,data):
     if kind=='services':
         if not id:
             s=prepare_service(data);s.update(id=secrets.token_hex(8),desired='stopped',created=int(time.time()))
-            if s['protocol']=='wdtt' and not s.get('vk_hash'):raise ValueError('Укажите VK-ссылку или хеш звонка для службы qWDTT')
+            if s['protocol']=='wdtt' and s.get('call_provider')!='vkteams' and not s.get('vk_hash'):
+                raise ValueError('Укажите VK-ссылку или хеш звонка для службы qWDTT')
             # Same host here: every managed service binds on this machine.
             if any(bound_ports(s)&bound_ports(x) for x in rows('service')):raise ValueError('Этот порт уже занят другой службой панели')
             write_bundle(s);put('service',s);event('Создана служба: '+s['name']);return s
@@ -453,16 +459,26 @@ def mutate(path,data):
         if action=='edit':
             updated=dict(s);updated.update(data);updated['id']=s['id'];updated['protocol']=s['protocol'];updated['desired']=s['desired']
             updated=prepare_service(updated)
-            if s['protocol']=='wdtt' and s.get('vk_hash') and not updated.get('vk_hash'):raise ValueError('Укажите VK-ссылку или хеш звонка для службы qWDTT')
+            if (
+                s['protocol']=='wdtt'
+                and updated.get('call_provider')!='vkteams'
+                and not updated.get('vk_hash')
+                and (s.get('vk_hash') or s.get('call_provider')=='vkteams')
+            ):
+                raise ValueError('Укажите VK-ссылку или хеш звонка для службы qWDTT')
             if any(x['id']!=id and bound_ports(updated)&bound_ports(x) for x in rows('service')):raise ValueError('Порт занят другой службой')
             bundle(updated,members(id))
             put('service',updated)
             try:sync(updated)
             except Exception:put('service',s);rollback(s);raise
             users=members(id)
-            if s['protocol']=='wdtt' and updated.get('vk_hash') and updated.get('vk_hash')!=s.get('vk_hash'):
+            if s['protocol']=='wdtt' and (
+                updated.get('vk_hash','')!=s.get('vk_hash','')
+                or (updated.get('call_provider')=='vkteams' and s.get('call_provider')!='vkteams')
+            ):
                 changed=[]
                 try:
+                    if users and updated.get('desired')=='running':wdtt.wait_ready(updated)
                     changed=update_turn_hashes(updated,users,updated['vk_hash'])
                     with db() as c:
                         for u in users:
@@ -530,7 +546,7 @@ def mutate(path,data):
             except ValueError:
                 if BY_ID[s['protocol']]['mode']=='custom':raise
             save_access(u,data.get('person_id'),new_person_name)
-            try:sync(s)
+            try:sync(s,access_only=True)
             except Exception:
                 remove(u['id'])
                 if not data.get('person_id'):remove(u['person_id'])
@@ -583,19 +599,19 @@ def mutate(path,data):
             if s['protocol']=='webproxy' and any(x['id']!=id and x.get('webproxy_secret')==u['webproxy_secret'] for x in members(s['id'])):raise ValueError('Этот WebProxy secret уже используется')
             subscriptions.link(s,u)
             put('user',u)
-            try:sync(s)
+            try:sync(s,access_only=True)
             except Exception:put('user',old);rollback(s);raise
             event('Изменено подключение: '+u['name']);return {}
         if action=='toggle' and BY_ID[s['protocol']]['mode']=='custom' and not s.get('provisioned'):raise ValueError('Свой движок: отзовите доступ в его конфигурации; выключение подписки не отзывает VPN-ключ')
         if action=='toggle':
             old=dict(u);u['enabled']=not u['enabled'];put('user',u)
-            try:sync(s)
+            try:sync(s,access_only=True)
             except Exception:put('user',old);rollback(s);raise
         elif action=='rotate':u['token']=secrets.token_urlsafe(32);put('user',u)
         elif action=='delete':
             if BY_ID[s['protocol']]['mode']=='custom' and not s.get('provisioned') and s.get('desired')=='running':raise ValueError('Сначала остановите свой движок и удалите ключ из его конфигурации; автоматический отзыв недоступен')
             remove(id)
-            try:sync(s)
+            try:sync(s,access_only=True)
             except Exception:put('user',u);rollback(s);raise
         else:raise ValueError('Неизвестное действие')
         event('Доступ '+u['name']+': '+action);return {}
@@ -659,7 +675,8 @@ class Handler(BaseHTTPRequestHandler):
                 s=get(u['service_id'],'service')
                 if s['protocol']=='webproxy' or not subscriptions.service_available(s):return self.send(404,'Подписка недоступна','text/plain; charset=utf-8')
                 if s['protocol']=='wdtt':return self.send(200,wdtt.subscription(s,u))
-                body=profile(s,u)
+                groups=subscriptions.masterdns_profile_groups(s,u)
+                body='\n'.join(groups) if groups else profile(s,u)
                 if BY_ID[s['protocol']]['mode']=='native' and not body.lstrip().startswith('{'):body=base64.b64encode(body.encode()).decode()
                 return self.send(200,body,'text/plain; charset=utf-8')
             if path.startswith('/api/'):

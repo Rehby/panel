@@ -1,6 +1,6 @@
 """Capabilities verified against upstream YPtun README, 2026-11-15."""
 PROTOCOLS = [
-    dict(id='wdtt',name='VK-TURN / qWDTT',core='qWDTT 1.4.3',mode='managed',description='TURN-туннель · пользователи · подписки'),
+    dict(id='wdtt',name='VK-TURN / qWDTT',core='qWDTT',mode='managed',description='TURN-туннель · VK Teams · VK Calls'),
     dict(id='vless', name='VLESS', core='Xray', mode='native', description='8 транспортов Xray · TLS / Reality · self-SNI'),
     dict(id='vmess', name='VMess', core='Xray', mode='native', description='TCP, WebSocket, gRPC · TLS'),
     dict(id='trojan', name='Trojan', core='Xray', mode='native', description='TCP, WebSocket, gRPC · TLS'),

@@ -1,4 +1,4 @@
-"""qWDTT v1.4.3 adapter: TURN tunnel and personal subscriptions only."""
+"""qWDTT adapter for TURN tunnels and personal subscriptions."""
 import datetime
 import ipaddress
 import json
@@ -14,7 +14,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-IMAGE='yptun/wdtt:1.4.3'
+VERSION='1.5.1'
+IMAGE='yptun/wdtt:'+VERSION
 class CoreNotFound(ValueError):pass
 class CoreUnavailable(ValueError):pass
 
@@ -33,7 +34,12 @@ def hashes(value):
 
 def validate(s):
     if ':' in s['host']:raise ValueError('WDTT URI: используйте домен или IPv4')
-    if s.get('vk_hash'):s['vk_hash']=hashes(s['vk_hash'])
+    provider=s.get('call_provider','vkcalls')
+    if provider not in ('vkteams','vkcalls'):raise ValueError('Выберите VK Teams или VK Calls')
+    if provider=='vkteams':
+        s['vk_hash']=''
+    elif s.get('vk_hash'):
+        s['vk_hash']=hashes(s['vk_hash'])
     s['wg_port']=int(s.get('wg_port',56001));s['local_port']=int(s.get('local_port',9000))
     if not all(1024<=s[k]<=65535 for k in ('port','wg_port','local_port')):raise ValueError('Порты WDTT: 1024–65535')
     s['dns']=s.get('dns') or '1.1.1.1'
@@ -57,24 +63,35 @@ def bundle(s):
     files['compose.json']=json.dumps({'services':{'tunnel':service}},indent=2)
     return files
 
-def request(s,path='',data=None):
+def request(s,path='',data=None,*,timeout=15):
     context=ssl.create_default_context(cadata=s['admin_cert'])
     req=urllib.request.Request(f"https://127.0.0.1:{s['admin_port']}/admin/passwords"+path,data=urllib.parse.urlencode(data).encode() if data is not None else None,headers={'Authorization':'Bearer '+s['admin_token'],'Content-Type':'application/x-www-form-urlencoded'})
     try:
         # Explicitly bypass proxy settings for the private loopback administration endpoint.
         op=urllib.request.build_opener(urllib.request.ProxyHandler({}),urllib.request.HTTPSHandler(context=context))
-        return json.load(op.open(req,timeout=15))
+        return json.load(op.open(req,timeout=timeout))
     except urllib.error.HTTPError as e:
         error=CoreNotFound if e.code==404 else ValueError
         raise error('WDTT: '+e.read(2000).decode(errors='replace'))
     except (OSError,urllib.error.URLError):raise CoreUnavailable('WDTT API недоступен. Запустите туннель и проверьте его журнал')
+
+def wait_ready(s):
+    deadline=time.monotonic()+10
+    while True:
+        try:
+            request(s,timeout=1)
+            return
+        except CoreUnavailable:
+            if time.monotonic()>=deadline:raise
+            time.sleep(0.25)
 
 def user_fields(s,data):
     name=str(data.get('name','')).strip()
     if not 1<=len(name)<=64:raise ValueError('Метка: от 1 до 64 символов')
     days=int(data.get('days') or 30);devices=int(data.get('max_devices') or 1)
     if not 1<=days<=365 or not 1<=devices<=10:raise ValueError('Срок: 1–365 дней; устройства: 1–10')
-    return dict(label=name,vk_hash=hashes(s.get('vk_hash') or data.get('vk_hash','')),days=days,max_devices=devices,ports=f"{s['port']},{s['wg_port']},{s['local_port']}")
+    vk_hash='' if s.get('call_provider')=='vkteams' else hashes(s.get('vk_hash') or data.get('vk_hash',''))
+    return dict(label=name,vk_hash=vk_hash,days=days,max_devices=devices,ports=f"{s['port']},{s['wg_port']},{s['local_port']}")
 
 def apply_view(u,view):
     u.update(password=view['password'],name=view.get('label') or u['name'],vk_hash=view.get('vk_hash',''),expires_at=view.get('expires_at',0),max_devices=view.get('max_devices',1),enabled=not view.get('is_deactivated',False))
@@ -86,7 +103,7 @@ def link(s,u):
 
 
 def offline_change(database,path='',data=None):
-    """Same password schema as v1.4.3; caller must prove the core is stopped."""
+    """Edit the core password database after confirming the core is stopped."""
     passwords=database.setdefault('passwords',{});devices=database.setdefault('devices',{})
     now=int(time.time())
     if data is None:return dict(passwords=[dict(entry,password=password,**{k:entry.get(k,0) for k in ('up_bytes','down_bytes') if k not in entry}) for password,entry in passwords.items() if not entry.get('expires_at') or entry['expires_at']>now])
@@ -123,7 +140,7 @@ def available(u):return not u.get('quota_blocked') and u.get('enabled',True) and
 
 
 def counters(view,users):
-    """Read password counters from the stock qWDTT 1.4.3 admin API."""
+    """Read password counters from the stock qWDTT admin API."""
     entries=view if isinstance(view,list) else view.get('passwords') if isinstance(view,dict) else None
     if isinstance(entries,dict):entries=[dict(entry,password=password) for password,entry in entries.items()]
     if not isinstance(entries,list) or not all(isinstance(entry,dict) and isinstance(entry.get('password'),str) for entry in entries):

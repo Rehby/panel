@@ -10,7 +10,7 @@ import time
 import unittest
 import uuid
 from unittest.mock import patch
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 import server, subscriptions, wdtt
 
@@ -98,6 +98,40 @@ class PeopleTest(unittest.TestCase):
         server.mutate('/api/users/'+u['id']+'/delete',{})
         server.mutate('/api/people/'+p['id']+'/delete',{})
         self.assertEqual(server.rows('person'),[])
+
+    def test_masterdns_issues_two_subscriptions_and_stops_after_last_access(self):
+        service=server.mutate('/api/services',dict(
+            protocol='masterdns',simple_engine=True,name='DNS',host='192.0.2.10',port=23456,
+            dns_domain='t.example.com',resolver_list='192.0.2.53\n198.51.100.53',
+        ))
+        first=self.person('First')
+        second=self.person('Second')
+        access=self.grant(first,service,name='First profile')
+        server.compose.reset_mock()
+        other=server.mutate('/api/users',dict(person_id=second['id'],service_id=service['id'],name='Second profile'))
+        self.assertNotEqual(first['token'],second['token'])
+        self.assertNotEqual(access['token'],other['token'])
+        for owner,name in ((first,'First profile'),(second,'Second profile')):
+            [link]=self.feed(owner)['links']
+            parsed=urlsplit(link)
+            self.assertEqual(parsed.fragment,name.replace(' ','%20'))
+            query=parse_qs(parsed.query)
+            self.assertEqual(query['key'],[service['engine_key']])
+            self.assertEqual(query['resolvers'],['192.0.2.53:53,198.51.100.53:53'])
+
+        unchanged=self.feed(second)['links']
+        server.mutate('/api/users/'+access['id']+'/toggle',{})
+        self.assertEqual(self.feed(first)['links'],[])
+        self.assertEqual(self.feed(second)['links'],unchanged)
+        server.mutate('/api/users/'+access['id']+'/delete',{})
+        server.compose.assert_not_called()
+        self.assertEqual(server.get(service['id'],'service')['desired'],'running')
+
+        server.mutate('/api/users/'+other['id']+'/delete',{})
+        server.compose.assert_called_once()
+        self.assertEqual(server.compose.call_args.args[1],['down'])
+        self.assertEqual(server.get(service['id'],'service')['desired'],'stopped')
+        self.assertEqual(self.feed(second)['links'],[])
 
     def test_missing_owner_is_rejected_before_core_mutation(self):
         s=self.service()
@@ -254,6 +288,43 @@ class PublicSubscriptionHTTPTest(unittest.TestCase):
         with patch.object(server,'compose',side_effect=ValueError('Docker недоступен')):
             with self.assertRaises(ValueError):server.mutate('/api/services/'+services[0]['id']+'/stop',{})
         self.assertEqual(len(json.loads(self.request(person['token'])[1])['links']),2)
+
+    def test_masterdns_subscription_can_split_a_resolver_list_into_groups(self):
+        person=server.mutate('/api/people',dict(name='Subscriber'))
+        addresses=[f'192.0.2.{i}' for i in range(1,28)]
+        service=server.mutate('/api/services',dict(
+            name='DNS',protocol='masterdns',simple_engine=True,host='198.51.100.1',port=23456,
+            dns_domain='t.example.com',resolver_list='\n'.join(addresses),split_resolvers='true',
+        ))
+        self.assertIs(service['split_resolvers'],True)
+        user=server.mutate('/api/people/'+person['id']+'/grant',dict(service_id=service['id'],name='DNS profile'))
+        service_path='/api/services/'+service['id']
+        with patch.object(server,'compose',return_value=''):
+            server.mutate(service_path+'/start',{})
+            status,body,_=self.request(person['token'])
+            self.assertEqual(status,200)
+            links=json.loads(body)['links']
+            parsed=[urlsplit(link) for link in links]
+            self.assertEqual([unquote(url.fragment) for url in parsed],['DNS profile · 1/2','DNS profile · 2/2'])
+            groups=[parse_qs(url.query) for url in parsed]
+            self.assertEqual([group['resolvers'][0].split(',') for group in groups],
+                             [[address+':53' for address in batch] for batch in (addresses[:16],addresses[16:])])
+            self.assertTrue(all(group['key']==[service['engine_key']] and group['domains']==['t.example.com'] for group in groups))
+            legacy_path=server.auth.CONFIG['base_path']+'/sub/'+user['token']
+            status,body,_=self.request_path(legacy_path)
+            self.assertEqual(status,200)
+            self.assertEqual(body.decode().splitlines(),links)
+
+            for updates,expected in (
+                (dict(split_resolvers='false'),[address+':53' for address in addresses]),
+                (dict(split_resolvers=True,resolver_list='\n'.join(addresses[:16])),
+                 [address+':53' for address in addresses[:16]]),
+                (dict(resolver_list=''),['198.51.100.1:23456']),
+            ):
+                with self.subTest(updates=updates):
+                    server.mutate(service_path+'/edit',updates)
+                    [link]=json.loads(self.request(person['token'])[1])['links']
+                    self.assertEqual(parse_qs(urlsplit(link).query)['resolvers'][0].split(','),expected)
 
     def test_legacy_turn_subscription_follows_service_state(self):
         service=dict(id='turn',protocol='wdtt',host='vpn.example.com',port=56000,local_port=9000,desired='stopped')

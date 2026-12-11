@@ -4,6 +4,8 @@ import datetime
 import json
 from engine import profile
 
+MASTERDNS_RESOLVERS_PER_GROUP=16
+
 
 def inbound(location):
     data=json.dumps(location,ensure_ascii=False,separators=(',',':')).encode()
@@ -13,7 +15,10 @@ def inbound(location):
 def link(s,u):
     name=u['name'] if u.get('auto_name') else s['name']+' · '+u['name']
     if s['protocol']=='wdtt':
-        return inbound(dict(id=u['id'],name=name,engine='vkturn',vkturn=dict(core='wdtt',vk_link=u['vk_hash'].replace(',','\n'),listen_port=s['local_port'],wdtt_peer=s['host'],wdtt_port=s['port'],wdtt_password=u['password'],wdtt_workers=18)))
+        vkturn=dict(core='wdtt',vk_link=u['vk_hash'].replace(',','\n'),listen_port=s['local_port'],wdtt_peer=s['host'],wdtt_port=s['port'],wdtt_password=u['password'],wdtt_workers=18)
+        if s.get('call_provider')=='vkteams':
+            vkturn['wdtt_plus']=dict(auth_mode='teams')
+        return inbound(dict(id=u['id'],name=name,engine='vkturn',vkturn=vkturn))
     text=profile(s,u).strip()
     if text.startswith('[') and '[Interface]' in text:
         return inbound(dict(id=u['id'],name=name,engine='standard',proxy=dict(type='amneziawg',server=s['host'],server_port=s['port'],awg_config=text)))
@@ -32,6 +37,22 @@ def link(s,u):
     return text
 
 
+def masterdns_profile_groups(service,access):
+    if service['protocol']!='masterdns' or not service.get('provisioned') or service.get('split_resolvers') is not True:
+        return []
+    addresses=service.get('resolver_list','').splitlines()
+    size=MASTERDNS_RESOLVERS_PER_GROUP
+    if len(addresses)<=size:
+        return []
+    total=(len(addresses)+size-1)//size
+    profiles=[]
+    for index,start in enumerate(range(0,len(addresses),size),start=1):
+        group=dict(service,resolver_list='\n'.join(addresses[start:start+size]))
+        labeled_access=dict(access,name=f"{access['name']} · {index}/{total}")
+        profiles.append(link(group,labeled_access))
+    return profiles
+
+
 def service_available(service):
     return service.get('desired') != 'stopped'
 
@@ -42,7 +63,7 @@ def feed(person,connections,services,available):
     for u in connections:
         service=by_id.get(u['service_id'])
         if u.get('person_id')!=person['id'] or not service or service['protocol']=='webproxy' or not service_available(service) or not available(u):continue
-        try:links.append(link(service,u))
+        try:links.extend(masterdns_profile_groups(service,u) or [link(service,u)])
         except (ValueError,KeyError):unavailable.append(dict(name=u['name'],reason='Импортированный профиль требует совместимой ссылки YPtun'))
     result=dict(version=1,subscriptionName=person['name'],updatedAt=datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='seconds'),links=links)
     if unavailable:result['unavailableProfiles']=unavailable

@@ -1,7 +1,7 @@
 """Typed server/client generators matching the YPtun installers and inbound codec.
 
 Imported configurations remain an explicit advanced mode. Shared-secret room engines
-use one access per instance, so revocation stops its only listener.
+use one access per instance. MasterDNS uses a shared server key across its subscribers.
 """
 import base64
 import ipaddress
@@ -18,7 +18,7 @@ import zlib
 from images import BY_IMAGE
 
 PROTOCOLS={'wireguard','amneziawg','olcrtc','vkturn','masterdns','openflux','trusttunnel','snolc','warp'}
-SINGLE={'olcrtc','masterdns','openflux','snolc'}
+SINGLE={'olcrtc','openflux','snolc'}
 RTC_TRANSPORTS={'jitsi':('datachannel','vp8channel','seichannel','videochannel'),'mtslink':('vp8channel',),'vkcalls':('vp8channel','seichannel','videochannel'),'salutejazz':('datachannel',),'telemost':('vp8channel','videochannel','seichannel','datachannel')}
 IMAGE_IDS={'vkturn':'freeturn'}
 
@@ -74,6 +74,8 @@ def prepare(s):
             resolver_ip=str(address)
         s['resolver_ip']=resolver_ip
         s['resolver_list']=masterdns_resolver_list(s.get('resolver_list'))
+        split_resolvers=s.get('split_resolvers')
+        s['split_resolvers']=split_resolvers is True or split_resolvers=='true'
         if s['resolver_list'] and domain=='t.invalid':
             raise ValueError('Укажите делегированный DNS-домен для списка резолверов MasterDNS')
         s.setdefault('engine_key',secrets.token_hex(16));s['encryption_method']=5
